@@ -111,6 +111,7 @@
     <!-- LiveEvents.kt, LiveTransport.kt, LiveFiles.kt, MediaReferenceFetch.kt, SharedEvents.kt -->
     <string name="server_error_invalid_url">Enter a valid HTTP or HTTPS server URL.</string>
     <string name="server_error_credentials_rejected">The server rejected these credentials.</string>
+    <string name="server_error_proxy_sign_in">A sign-in page answered instead of the server. Sign in through the proxy in front of it, then try again.</string>
     <string name="server_error_http_status">The server returned HTTP %1$d.</string>
     <string name="server_error_event_stream_http">The event stream returned HTTP %1$d.</string>
     <string name="server_error_event_stream_oversized_frame">The event stream sent an oversized frame.</string>

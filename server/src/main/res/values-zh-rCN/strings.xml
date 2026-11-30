@@ -105,6 +105,7 @@
     <!-- LiveEvents.kt, LiveTransport.kt, LiveFiles.kt, MediaReferenceFetch.kt, SharedEvents.kt -->
     <string name="server_error_invalid_url">请输入有效的 HTTP 或 HTTPS 服务器 URL。</string>
     <string name="server_error_credentials_rejected">服务器拒绝了这些凭据。</string>
+    <string name="server_error_proxy_sign_in">返回的是登录页面，而不是服务器。请先通过它前面的代理登录，然后再试。</string>
     <string name="server_error_http_status">服务器返回了 HTTP %1$d。</string>
     <string name="server_error_event_stream_http">事件流返回了 HTTP %1$d。</string>
     <string name="server_error_event_stream_oversized_frame">事件流发送的帧过大。</string>

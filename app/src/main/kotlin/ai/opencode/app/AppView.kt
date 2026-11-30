@@ -1,5 +1,9 @@
 package ai.opencode.app
 
+import android.annotation.SuppressLint
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import ai.opencode.core.R as CoreR
 import ai.opencode.core.ui.OpenCodeErrorText
 import ai.opencode.core.ui.OpenCodeShape
@@ -92,6 +96,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -107,6 +112,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -140,6 +146,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
@@ -167,6 +174,7 @@ fun AppView(store: StoreOf<AppFeature.State, AppFeature.Action>) {
     val hasHome by store.observe { it.home != null }
     val isEditingServer by store.observe { it.isEditingServer }
     val isScanning by store.observe { it.isScanningPairingCode }
+    val proxySignIn by store.observe { it.proxySignIn }
     val hasSavedServers by store.observe { it.savedServers.value.isNotEmpty() }
     val welcomePreview by remember { shared(ExperimentalFeature.welcomePreview.key).flow }.collectAsState()
     val showsWelcome = !hasSavedServers && ExperimentalFeature.welcomePreview.isActive(welcomePreview)
@@ -200,6 +208,7 @@ fun AppView(store: StoreOf<AppFeature.State, AppFeature.Action>) {
             // Over Home too: the drawer adds and edits servers without leaving it.
             if (isEditingServer) ServerFormSheet(store)
             if (isScanning) PairingScannerPresenter(store)
+            proxySignIn?.let { ProxySignInSheet(store, it) }
             AppAlerts(store)
         }
         }
@@ -647,6 +656,7 @@ private fun ConnectionErrorCard(store: StoreOf<AppFeature.State, AppFeature.Acti
     val phase by store.observe { it.errorPhase }
     val context by store.observe { it.errorContext }
     val needsLocalNetwork by store.observe { it.errorNeedsLocalNetwork }
+    val needsProxySignIn by store.observe { it.errorNeedsProxySignIn }
     var didCopy by remember(message) { mutableStateOf(false) }
     val title = errorTitle(phase, context)
     val secondary = OpenCodeTheme.colors.secondaryText
@@ -682,6 +692,11 @@ private fun ConnectionErrorCard(store: StoreOf<AppFeature.State, AppFeature.Acti
             }
             if (needsLocalNetwork) {
                 OpenCodePrimaryButton(onClick = { store.send(AppFeature.Action.LocalNetworkSettingsTapped) }) { Text(stringResource(CoreR.string.common_open_settings)) }
+            }
+            if (needsProxySignIn) {
+                OpenCodePrimaryButton(onClick = { store.send(AppFeature.Action.ProxySignInTapped) }) {
+                    Text(stringResource(R.string.app_proxy_sign_in))
+                }
             }
             OpenCodeSecondaryButton(onClick = {
                 store.state.errorReport(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toString(), java.time.Instant.now())?.let {
@@ -866,6 +881,7 @@ private fun ServerFormSheet(store: StoreOf<AppFeature.State, AppFeature.Action>)
                 passwordFocus.requestFocus()
             }
             HeaderFields(store, state.headers, state.headerProblem)
+            ProxySignInFields(store, state.serverURL, state.proxyCookie)
             ConnectButton(
                 label = state.connectionProgressLabel ?: if (state.editingSavedServer == null) stringResource(R.string.app_server_form_connect) else stringResource(R.string.app_server_form_save_and_connect),
                 inProgress = state.connectionProgressLabel != null,
@@ -1029,5 +1045,144 @@ private fun PairingScannerPresenter(store: StoreOf<AppFeature.State, AppFeature.
             onCancel = { store.send(AppFeature.Action.ScannerDismissed) },
             modifier = Modifier.fillMaxSize(),
         )
+    }
+}
+
+
+/** The proxy's own sign-in page over the app: what it leaves is the session cookie every request carries. */
+@Composable
+private fun ProxySignInSheet(store: StoreOf<AppFeature.State, AppFeature.Action>, signIn: AppFeature.ProxySignIn) {
+    val finish = {
+        val cookie = CookieManager.getInstance().getCookie(signIn.url).orEmpty()
+        if (cookie.isEmpty()) {
+            store.send(AppFeature.Action.ProxySignInFailed(localized(R.string.app_proxy_no_session)))
+        } else {
+            store.send(AppFeature.Action.ProxySignedIn(cookie))
+        }
+    }
+    Dialog(
+        onDismissRequest = { store.send(AppFeature.Action.ProxySignInDismissed) },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(R.string.app_proxy_sheet_title),
+                        style = OpenCodeTextStyles.headline,
+                        modifier = Modifier.weight(1f).semantics { heading() },
+                    )
+                    TextButton(onClick = { store.send(AppFeature.Action.ProxySignInDismissed) }) {
+                        Text(stringResource(CoreR.string.common_cancel))
+                    }
+                }
+                val problem = signIn.error
+                if (problem != null) {
+                    Text(
+                        problem,
+                        style = OpenCodeTextStyles.body,
+                        color = OpenCodeTheme.colors.secondaryText,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                    )
+                }
+                if (signIn.url.isEmpty()) {
+                    Spacer(Modifier.weight(1f))
+                } else {
+                    ProxyWebView(
+                        signIn = signIn,
+                        onLanded = finish,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        OpenCodePrimaryButton(onClick = finish) { Text(stringResource(R.string.app_proxy_done)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun ProxyWebView(signIn: AppFeature.ProxySignIn, onLanded: () -> Unit, modifier: Modifier = Modifier) {
+    val landed = rememberUpdatedState(onLanded)
+    val context = LocalContext.current
+    val webView = remember(signIn.url) {
+        WebView(context).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.databaseEnabled = true
+            CookieManager.getInstance().let { cookies ->
+                cookies.setAcceptCookie(true)
+                // The proxy's page sits on its own host and sets a cookie for the server's.
+                cookies.setAcceptThirdPartyCookies(this, true)
+            }
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String?) {
+                    // Back on the server: the proxy's page let us through, and its cookie is kept.
+                    if (url != null && isSameOrigin(url, signIn.origin)) landed.value()
+                }
+            }
+            loadUrl(signIn.url)
+        }
+    }
+    DisposableEffect(webView) {
+        onDispose {
+            webView.stopLoading()
+            webView.destroy()
+        }
+    }
+    AndroidView(factory = { webView }, modifier = modifier)
+}
+
+/** Whether [page] is [origin] (`scheme://host:port`), whatever path it landed on. */
+private fun isSameOrigin(page: String, origin: String): Boolean {
+    fun parts(text: String): Triple<String, String, Int>? {
+        val uri = try { java.net.URI(text) } catch (_: Exception) { return null }
+        val scheme = uri.scheme?.lowercase() ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        val port = if (uri.port == -1) if (scheme == "https") 443 else 80 else uri.port
+        return Triple(scheme, host, port)
+    }
+    val landed = parts(page) ?: return false
+    return landed == parts(origin)
+}
+
+/** The reverse proxy in front of the server: a button that opens its own sign-in page. */
+@Composable
+private fun ProxySignInFields(store: StoreOf<AppFeature.State, AppFeature.Action>, serverURL: String, cookie: String?) {
+    val secondary = OpenCodeTheme.colors.secondaryText
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            stringResource(R.string.app_proxy_title),
+            style = OpenCodeTextStyles.caption1.copy(fontWeight = FontWeight.SemiBold),
+            color = secondary,
+        )
+        Text(stringResource(R.string.app_proxy_detail), style = OpenCodeTextStyles.footnote, color = secondary)
+        OpenCodeSecondaryButton(
+            text = stringResource(if (cookie.isNullOrEmpty()) R.string.app_proxy_sign_in else R.string.app_proxy_sign_in_again),
+            onClick = { store.send(AppFeature.Action.ProxySignInTapped) },
+            enabled = serverURL.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (!cookie.isNullOrEmpty()) {
+            Row(
+                Modifier.heightIn(min = 32.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OpenCodeIcon(SFSymbol.Checkmark, contentDescription = null, tint = OpenCodeTheme.colors.text, size = 16.dp)
+                Text(stringResource(R.string.app_proxy_signed_in), style = OpenCodeTextStyles.subheadline)
+                TextButton(onClick = { store.send(AppFeature.Action.ProxySignOutTapped) }) {
+                    Text(stringResource(R.string.app_proxy_sign_out))
+                }
+            }
+        }
     }
 }

@@ -200,7 +200,8 @@ class HomeConnectionFeature : Reducer<HomeConnectionFeature.State, HomeConnectio
             goOffline(
                 state.copy(
                     connectionErrorMessage = action.error.message,
-                    credentialsRejected = action.error.statusCode == HomeFeature.credentialsRejectedStatus,
+                    credentialsRejected = action.error.statusCode == HomeFeature.credentialsRejectedStatus ||
+                        action.error.proxySignInRequired,
                     isEventStreamLive = false,
                 ),
             )

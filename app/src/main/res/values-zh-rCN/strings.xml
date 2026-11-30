@@ -62,6 +62,16 @@
     <string name="app_server_form_headers_detail">随每次请求发送，供服务器前端的代理（如 Cloudflare Access）使用。</string>
 
     <!-- Server form state (AppFeature) -->
+    <string name="app_proxy_title">反向代理</string>
+    <string name="app_proxy_detail">如果服务器返回的是登录页面，请先通过它前面的代理登录。应用会保留代理留下的会话 Cookie，并在每次请求中发送。</string>
+    <string name="app_proxy_sign_in">通过代理登录</string>
+    <string name="app_proxy_sign_in_again">重新登录</string>
+    <string name="app_proxy_signed_in">已登录</string>
+    <string name="app_proxy_sign_out">退出登录</string>
+    <string name="app_proxy_sheet_title">代理登录</string>
+    <string name="app_proxy_done">完成</string>
+    <string name="app_proxy_address_needed">请先填写服务器地址。</string>
+    <string name="app_proxy_no_session">代理尚未留下会话 Cookie。请先完成登录，再点击“完成”。</string>
     <string name="app_server_form_header_invalid_name">“%1$s”不是有效的请求头名称</string>
     <string name="app_server_form_header_invalid_value">%1$s 的值不能包含换行符</string>
     <string name="app_server_form_name_placeholder">可选</string>

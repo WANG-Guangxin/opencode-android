@@ -141,6 +141,13 @@ internal fun requestBody(method: String, body: ByteArray?): RequestBody? = when 
     else -> null
 }
 
+/**
+ * A page rather than JSON: a reverse proxy in front of the server answered with its own sign-in
+ * page (Authelia, oauth2-proxy, Cloudflare Access and the like serve HTML).
+ */
+internal fun okhttp3.Headers.answersWithSignInPage(): Boolean =
+    this["Content-Type"]?.lowercase()?.contains("text/html") == true
+
 /** The status error copy shared by every route. */
 internal fun statusError(status: Int, retryAfterHeader: String?, locationMissing: Boolean = false): OpenCodeClientError = OpenCodeClientError(
     message = when {
@@ -310,12 +317,24 @@ private suspend fun performOnce(
         }
         throw transportError(error, failure)
     }
+    if (response.code in 300..399) {
+        AppLog.network.notice {
+            "$method ${loggablePath(path)}: HTTP ${response.code} redirect after ${(clock.now() - started).logSummary}"
+        }
+        throw OpenCodeClientError.proxySignIn(response.code)
+    }
     if (response.code !in 200..299) {
         val locationMissing = OpenCodeClientError.isLocationMissing(response.code, response.body)
         AppLog.network.notice {
             "$method ${loggablePath(path)}: HTTP ${response.code}${if (locationMissing) " (location missing)" else ""} after ${(clock.now() - started).logSummary}"
         }
         throw statusError(response.code, response.headers["Retry-After"], locationMissing)
+    }
+    if (response.headers.answersWithSignInPage()) {
+        AppLog.network.notice {
+            "$method ${loggablePath(path)}: sign-in page after ${(clock.now() - started).logSummary}"
+        }
+        throw OpenCodeClientError.proxySignIn()
     }
     ServerContact.shared.heard(server.persistenceID, response.url)
     link.noteAnswer(if (isConnectionProbe) null else server.persistenceID)

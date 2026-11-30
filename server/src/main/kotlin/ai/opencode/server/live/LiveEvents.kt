@@ -128,9 +128,17 @@ private fun eventSource(server: OpenCodeServer, waiting: AtomicInteger): Flow<Op
                     stream.record(DiagnosticsStreamName.Disconnected, 401, DiagnosticsErrorCategory.Unauthorized, DiagnosticsFailurePhase.HttpStatus)
                     throw OpenCodeClientError(localized(R.string.server_error_credentials_rejected), statusCode = 401)
                 }
+                if (response.code in 300..399) {
+                    stream.record(DiagnosticsStreamName.Disconnected, response.code, DiagnosticsErrorCategory.Unauthorized, DiagnosticsFailurePhase.HttpStatus)
+                    throw OpenCodeClientError.proxySignIn(response.code)
+                }
                 if (response.code !in 200..299) {
                     stream.record(DiagnosticsStreamName.Disconnected, response.code, DiagnosticsErrorCategory.of(response.code), DiagnosticsFailurePhase.HttpStatus)
                     throw OpenCodeClientError(localized(R.string.server_error_event_stream_http, response.code), statusCode = response.code)
+                }
+                if (response.headers.answersWithSignInPage()) {
+                    stream.record(DiagnosticsStreamName.Disconnected, response.code, DiagnosticsErrorCategory.Unauthorized, DiagnosticsFailurePhase.HttpStatus)
+                    throw OpenCodeClientError.proxySignIn()
                 }
                 stream.connected(response.code)
                 ServerContact.shared.heard(server.persistenceID)

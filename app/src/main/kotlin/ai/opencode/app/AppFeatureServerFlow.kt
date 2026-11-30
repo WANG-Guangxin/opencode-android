@@ -55,7 +55,7 @@ internal fun serverSwitchTimedOut(attemptID: Int, state: AppFeature.State): Redu
 
 /** A failed switch's error, as the note's reason. */
 internal fun switchBack(state: AppFeature.State, after: OpenCodeClientError): Reduced<AppFeature.State, AppFeature.Action> {
-    val rejected = after.statusCode == HomeFeature.credentialsRejectedStatus
+    val rejected = after.statusCode == HomeFeature.credentialsRejectedStatus || after.proxySignInRequired
     AppLog.network.notice { "Server switch failed status=${after.statusCode ?: 0}, switching back" }
     return switchBack(state, reason = if (rejected) ServerSwitchNote.Reason.SignInFailed else ServerSwitchNote.Reason.Unreachable)
 }

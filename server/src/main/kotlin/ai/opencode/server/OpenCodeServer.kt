@@ -43,6 +43,11 @@ data class OpenCodeServer(
      * before this was kept: every address is equal, as before.
      */
     val preferredURLs: List<String> = emptyList(),
+    /**
+     * The reverse proxy's session cookie (`name=value` pairs), captured by signing in at the
+     * proxy's own page. Sent only to this server's own addresses, never to another host.
+     */
+    val proxyCookie: String? = null,
 ) {
     @Serializable
     data class Header(val name: String, val value: String) {
@@ -141,6 +146,15 @@ data class OpenCodeServer(
             try { request.header(header.name, header.value) } catch (_: IllegalArgumentException) {}
         }
         basicAuthorization?.let { request.header("Authorization", it) }
+        val cookie = proxyCookie?.trim().orEmpty()
+        // A line break would start another header, as for the custom headers above.
+        if (cookie.isNotEmpty() && cookie.none { it == '\n' || it == '\r' }) {
+            val target = runCatching { request.build() }.getOrNull()
+            if (target != null && matchesOrigin(target.url)) {
+                val existing = target.header("Cookie")
+                request.header("Cookie", if (existing.isNullOrEmpty()) cookie else "$existing; $cookie")
+            }
+        }
         return request
     }
 
@@ -177,7 +191,11 @@ data class OpenCodeServer(
     fun keepingLocalSettings(saved: List<OpenCodeServer>): OpenCodeServer {
         val old = saved.firstOrNull(::supersedes) ?: return this
         // A name the user gave wins over the one the computer reports.
-        return copy(name = old.name ?: name, headers = headers.ifEmpty { old.headers })
+        return copy(
+            name = old.name ?: name,
+            headers = headers.ifEmpty { old.headers },
+            proxyCookie = proxyCookie ?: old.proxyCookie,
+        )
     }
 
     /** No saved entry is this server or shares one of its addresses: pairing it adds a computer. */

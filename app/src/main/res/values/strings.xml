@@ -63,6 +63,18 @@
     <string name="app_server_form_header_add">Add Header</string>
     <string name="app_server_form_headers_detail">Sent with every request, for a proxy in front of the server such as Cloudflare Access.</string>
 
+    <!-- The reverse proxy in front of a server (AppFeature, AppView) -->
+    <string name="app_proxy_title">Reverse Proxy</string>
+    <string name="app_proxy_detail">If a sign-in page answers instead of the server, sign in here with the proxy in front of it. The app keeps the session cookie it leaves and sends it with every request.</string>
+    <string name="app_proxy_sign_in">Sign In Through the Proxy</string>
+    <string name="app_proxy_sign_in_again">Sign In Again</string>
+    <string name="app_proxy_signed_in">Signed in</string>
+    <string name="app_proxy_sign_out">Sign Out</string>
+    <string name="app_proxy_sheet_title">Proxy Sign-In</string>
+    <string name="app_proxy_done">Done</string>
+    <string name="app_proxy_address_needed">Enter the server’s address first.</string>
+    <string name="app_proxy_no_session">The proxy hasn’t left a session cookie yet. Finish signing in, then tap Done.</string>
+
     <!-- Server form state (AppFeature) -->
     <string name="app_server_form_header_invalid_name">“%1$s” isn’t a valid header name</string>
     <string name="app_server_form_header_invalid_value">The value of %1$s can’t contain a line break</string>

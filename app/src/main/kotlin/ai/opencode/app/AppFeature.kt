@@ -83,6 +83,10 @@ class AppFeature : Reducer<AppFeature.State, AppFeature.Action> {
         val serverName: String = "",
         /** The form's header rows, blank ones included while being typed. */
         val headers: List<OpenCodeServer.Header> = emptyList(),
+        /** The reverse proxy's session cookie, captured by signing in at its own page. */
+        val proxyCookie: String? = null,
+        /** The proxy's sign-in page, while it's open over the app. */
+        val proxySignIn: ProxySignIn? = null,
         /** The last manual entry that failed, restored when the form reopens. */
         val manualEntryDraft: OpenCodeServer? = null,
         /** The server that was open when the user left it to pick another. */
@@ -143,6 +147,8 @@ class AppFeature : Reducer<AppFeature.State, AppFeature.Action> {
                 val context: FailureContext? = null,
                 /** Android 17's local network access is off for this server; Settings can turn it on. */
                 val localNetworkDenied: Boolean = false,
+                /** A reverse proxy in front of the server answered with its sign-in page. */
+                val proxySignInRequired: Boolean = false,
             ) : Connection
             /** Left the session list on purpose to pick a server; must not auto-reconnect. */
             data object Picking : Connection
@@ -184,6 +190,7 @@ class AppFeature : Reducer<AppFeature.State, AppFeature.Action> {
                         val headerName = header.name.trim()
                         if (headerName.isEmpty()) null else OpenCodeServer.Header(headerName, header.value.trim())
                     },
+                    proxyCookie = proxyCookie?.takeIf { it.isNotBlank() },
                     preferredURLs = preferredURLs,
                 )
             }
@@ -237,7 +244,7 @@ class AppFeature : Reducer<AppFeature.State, AppFeature.Action> {
          */
         val presentsOverApp: Boolean
             get() = isEditingServer || isScanningPairingCode || pendingPairing != null || pairingError != null ||
-                shareError != null || notificationError != null || systemActionError != null
+                shareError != null || notificationError != null || systemActionError != null || proxySignIn != null
 
         /** A call that is connecting or connected keeps the screen on, but only in the foreground. */
         val keepsScreenAwake: Boolean get() = isInForeground && home?.hasLiveCall == true
@@ -249,6 +256,7 @@ class AppFeature : Reducer<AppFeature.State, AppFeature.Action> {
         val errorContext: FailureContext? get() = (connection as? Connection.Failed)?.context
         val errorPhase: FailureContext.Phase? get() = (connection as? Connection.Failed)?.let { it.context?.phase ?: it.phase }
         val errorNeedsLocalNetwork: Boolean get() = (connection as? Connection.Failed)?.localNetworkDenied == true
+        val errorNeedsProxySignIn: Boolean get() = (connection as? Connection.Failed)?.proxySignInRequired == true
 
         /** Fills the connection form with a complete target. */
         fun load(server: OpenCodeServer): State = copy(
@@ -259,6 +267,7 @@ class AppFeature : Reducer<AppFeature.State, AppFeature.Action> {
             preferredURLs = server.preferredURLs,
             serverName = server.name ?: "",
             headers = server.headers,
+            proxyCookie = server.proxyCookie,
         )
 
         /** Generated only when copying: captured safe context, never form credentials. */
@@ -391,6 +400,17 @@ class AppFeature : Reducer<AppFeature.State, AppFeature.Action> {
         val switchesBack: Boolean = false,
     )
 
+    /**
+     * A reverse proxy's own sign-in page, shown in a WebView: filling it in leaves the proxy's
+     * session cookie, which the app then sends with every request to this server.
+     */
+    data class ProxySignIn(
+        val url: String,
+        /** `scheme://host:port` of the server; landing back here means the proxy let us through. */
+        val origin: String,
+        val error: String? = null,
+    )
+
     /** Safe to display or copy: no full URL, credentials, or raw network payload. */
     data class FailureContext(
         val phase: Phase,
@@ -463,6 +483,11 @@ class AppFeature : Reducer<AppFeature.State, AppFeature.Action> {
         data class PasswordChanged(val value: String) : Action
         data class ServerNameChanged(val value: String) : Action
         data class HeadersChanged(val headers: List<OpenCodeServer.Header>) : Action
+        data object ProxySignInTapped : Action
+        data object ProxySignInDismissed : Action
+        data class ProxySignedIn(val cookie: String) : Action
+        data class ProxySignInFailed(val message: String) : Action
+        data object ProxySignOutTapped : Action
         data class NotificationOpened(val destination: NotificationDestination) : Action
         data class NotificationSessionLoaded(val destination: NotificationDestination, val result: Result<OpenCodeSession>) : Action
         data object NotificationErrorDismissed : Action
@@ -609,6 +634,11 @@ class AppFeature : Reducer<AppFeature.State, AppFeature.Action> {
         is Action.PasswordChanged -> serverEdited(state, state.copy(password = action.value))
         is Action.ServerNameChanged -> serverEdited(state, state.copy(serverName = action.value))
         is Action.HeadersChanged -> serverEdited(state, state.copy(headers = action.headers))
+        Action.ProxySignInTapped -> proxySignInTapped(state)
+        Action.ProxySignInDismissed -> Reduced(state.copy(proxySignIn = null))
+        Action.ProxySignOutTapped -> serverEdited(state, state.copy(proxyCookie = null))
+        is Action.ProxySignedIn -> proxySignedIn(state, action.cookie)
+        is Action.ProxySignInFailed -> Reduced(state.copy(proxySignIn = state.proxySignIn?.copy(error = action.message)))
         is Action.NotificationOpened -> notificationOpened(state, action.destination)
         is Action.NotificationSessionLoaded -> notificationSessionLoaded(state, action)
         Action.NotificationErrorDismissed -> Reduced(state.copy(notificationError = null))
@@ -703,6 +733,29 @@ class AppFeature : Reducer<AppFeature.State, AppFeature.Action> {
         if (old.server == new.server || new.connectionAttempt == null) return Reduced(new)
         if (new.manualEntryDraft != null) return connect(new.copy(manualEntryDraft = new.server))
         return cancelConnection(new)
+    }
+
+    /**
+     * Opens the proxy's own page for the form's address. Its sign-in is the proxy's business:
+     * what comes back is the session cookie every later request carries.
+     */
+    private fun proxySignInTapped(state: State): Reduced<State, Action> {
+        val address = withDefaultScheme(state.serverURL.trim())
+        val origin = OpenCodeServer.origin(address)
+        if (origin == null) {
+            return Reduced(state.copy(proxySignIn = ProxySignIn(url = "", origin = "", error = localized(R.string.app_proxy_address_needed))))
+        }
+        return Reduced(state.copy(proxySignIn = ProxySignIn(url = address, origin = origin)))
+    }
+
+    private fun proxySignedIn(state: State, cookie: String): Reduced<State, Action> {
+        val value = cookie.trim().replace("\r", "").replace("\n", "").takeIf { it.isNotEmpty() }
+        val next = state.copy(proxySignIn = null, proxyCookie = value)
+        // Signing in from a failed connection carries straight on to that server.
+        if (state.connection is State.Connection.Failed && next.serverURL.isNotBlank()) {
+            return Reduced(next, Effect.send(Action.ConnectButtonTapped))
+        }
+        return Reduced(next)
     }
 
     private fun connectButtonTapped(state: State): Reduced<State, Action> {
@@ -1036,6 +1089,7 @@ class AppFeature : Reducer<AppFeature.State, AppFeature.Action> {
                     connection = State.Connection.Failed(
                         message = message,
                         context = FailureContext.of(server, FailureContext.Phase.LoadSessions, action.attemptID),
+                        proxySignInRequired = clientError.proxySignInRequired,
                     ),
                 ).withoutHome(),
             )
@@ -1135,7 +1189,9 @@ class AppFeature : Reducer<AppFeature.State, AppFeature.Action> {
 
     /** A failure while local network access is off says so, instead of the bare timeout. */
     private fun failed(error: OpenCodeClientError, server: OpenCodeServer, context: FailureContext): State.Connection.Failed {
-        if (!dependency(LocalNetworkPermission).blocks(server)) return State.Connection.Failed(message = error.message, context = context)
+        if (!dependency(LocalNetworkPermission).blocks(server)) {
+            return State.Connection.Failed(message = error.message, context = context, proxySignInRequired = error.proxySignInRequired)
+        }
         return State.Connection.Failed(message = LocalNetworkPermission.DENIED_MESSAGE, context = context, localNetworkDenied = true)
     }
 

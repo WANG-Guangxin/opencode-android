@@ -37,6 +37,8 @@ data class OpenCodeClientError(
     val urlErrorCode: Int? = null,
     /** The request this answered was already settled, or is gone, on the server: trying again can't help. */
     val requestSettled: Boolean = false,
+    /** A reverse proxy's sign-in page answered instead of the server: sign in at the proxy again. */
+    val proxySignInRequired: Boolean = false,
 ) : Exception(message) {
 
     /**
@@ -74,6 +76,7 @@ data class OpenCodeClientError(
             statusCode?.let { parts += "HTTP $it" }
             transport?.let { parts += "transport ${it.rawValue}" }
             if (isUnsupported) parts += "unsupported"
+            if (proxySignInRequired) parts += "proxy sign-in"
             if (parts.isEmpty()) parts += if (message == UNREACHABLE_MESSAGE) "unclassified connection error" else "client error"
             retryAfter?.let { parts += "Retry-After ${formatUpToOneFraction(it)} s" }
             if (attempts > 1) parts += "after $attempts attempts"
@@ -99,6 +102,13 @@ data class OpenCodeClientError(
 
         /** A request that got no answer from the server. */
         fun unreachable(transport: TransportFailure) = OpenCodeClientError(UNREACHABLE_MESSAGE, transport = transport)
+
+        /** A reverse proxy's sign-in page answered instead of the OpenCode server. */
+        fun proxySignIn(statusCode: Int? = null) = OpenCodeClientError(
+            localized(R.string.server_error_proxy_sign_in),
+            statusCode = statusCode,
+            proxySignInRequired = true,
+        )
 
         val uploadsUnsupported: OpenCodeClientError get() = OpenCodeClientError(
             localized(R.string.server_error_uploads_unsupported),
