@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("opencode.android.application")
 }
@@ -9,6 +11,14 @@ val appLanguages = listOf(
     "mn", "ms", "my", "nb", "ne", "nl", "pl", "pt-rBR", "ro", "ru", "si", "sk", "sl", "sq", "sr",
     "sv", "tg", "th", "tk", "tr", "uk", "uz", "vi", "zh-rCN", "zh-rTW",
 )
+
+// A self-signed release for sideloading from this fork: keystore.properties at the project root
+// (gitignored, see docs/releasing.md) names the keystore and its passwords. Without that file the
+// release stays unsigned, as CI builds it.
+val releaseKeystore = rootProject.file("keystore.properties").takeIf { it.isFile }
+val releaseSigning = releaseKeystore?.let { file ->
+    Properties().apply { file.inputStream().use { load(it) } }
+}
 
 android {
     namespace = "ai.opencode.app"
@@ -22,12 +32,23 @@ android {
             ?: ("0.1.0" + (providers.environmentVariable("OC_VERSION_SUFFIX").orNull?.let { "-$it" } ?: ""))
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    signingConfigs {
+        if (releaseSigning != null) {
+            create("release") {
+                storeFile = rootProject.file(releaseSigning.getProperty("storeFile"))
+                storePassword = releaseSigning.getProperty("storePassword")
+                keyAlias = releaseSigning.getProperty("keyAlias")
+                keyPassword = releaseSigning.getProperty("keyPassword")
+            }
+        }
+    }
     // The release bundle is built unsigned; release.yml signs it with the Play upload key.
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
         }
         release {
+            if (releaseSigning != null) signingConfig = signingConfigs.getByName("release")
             // R8 is what makes Compose fast in release: it strips the debug-only paths, inlines
             // and devirtualises the runtime. Libraries ship their own keep rules;
             // proguard-rules.pro holds workarounds.
